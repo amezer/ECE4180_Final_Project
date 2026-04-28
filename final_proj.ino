@@ -87,6 +87,14 @@ struct Task {
 Task tasks[MAX_TASKS];
 int taskCount = 0;
 
+// amount of tomatoes
+int harvestPomodoros = 0;
+unsigned long harvestEntryTime = 0;
+// how long to show the harvest screen for
+#define HARVEST_DISPLAY_MS 5000 
+
+// start with no tasks selected
+int activeTaskIndex = -1;
 //------------------------
 // state controls
 //------------------------
@@ -96,6 +104,7 @@ enum RoboState {
   HAPPY,
   INTERACTIVE,
   WELCOME,
+  HARVEST,
 };
 
 RoboState currState = WELCOME;
@@ -135,7 +144,9 @@ const int NUM_COLORS = sizeof(colorRGB) / sizeof(colorRGB[0]);
 
 uint16_t rainbowOffset = 0;
 
+// ------------------------
 // ToF
+// ------------------------
 unsigned long lastSeenTime = 0;
 
 // ------------------------
@@ -181,6 +192,43 @@ Adafruit_VL53L0X vl53;
 #define SERVO_FAST_CCW 110  // fast counter-clockwise
 Servo headServo;
 
+unsigned long lastLookAroundMs = 0;
+// for looping the move
+#define LOOK_AROUND_INTERVAL_MS 3000
+
+// ------------------------
+// buzzer
+// ------------------------
+// note frequencies
+#define NOTE_C4  262
+#define NOTE_D4  294
+#define NOTE_E4  330
+#define NOTE_F4  349
+#define NOTE_G4  392
+#define NOTE_A4  440
+#define NOTE_B4  494
+#define NOTE_C5  523
+#define NOTE_D5  587
+#define NOTE_E5  659
+#define NOTE_G5  784
+#define NOTE_REST 0
+
+TaskHandle_t buzzerTaskHandle = NULL;
+
+enum BuzzerAction {
+  BUZZER_NONE,
+  BUZZER_HAPPY,
+  BUZZER_WELCOME,
+  BUZZER_HARVEST,
+  BUZZER_ALARM,
+};
+
+volatile BuzzerAction pendingBuzzerAction = BUZZER_NONE;
+
+unsigned long lastHappySongMs = 0;
+// for looping the tone for happy (every 4s)
+#define HAPPY_SONG_INTERVAL_MS 1000
+
 //------------------------
 // Inturrpts functions
 //------------------------
@@ -199,6 +247,48 @@ void IRAM_ATTR onEnterButton() {
 //------------------------
 // helper functions
 //------------------------
+void playNote(int freq, int durationMs) {
+  if (freq == NOTE_REST) {
+    noTone(buzzerPin);
+  } else {
+    tone(buzzerPin, freq, durationMs);
+  }
+  // add gap between notes
+  delay(durationMs * 1.1);
+}
+
+void playHappySong() {
+  playNote(NOTE_C4, 150);
+  playNote(NOTE_E4, 150);
+  playNote(NOTE_G4, 150);
+  playNote(NOTE_C5, 300);
+  playNote(NOTE_REST, 100);
+  playNote(NOTE_G4, 150);
+  playNote(NOTE_C5, 400);
+  playNote(NOTE_G4, 150);
+  playNote(NOTE_E4, 150);
+}
+
+void playWelcomeSong() {
+  playNote(NOTE_C4, 100);
+  playNote(NOTE_E4, 100);
+  playNote(NOTE_G4, 100);
+  playNote(NOTE_C5, 200);
+  playNote(NOTE_REST, 80);
+  playNote(NOTE_C5, 100);
+  playNote(NOTE_E5, 300);
+}
+
+void playHarvestSong() {
+  playNote(NOTE_G4, 100);
+  playNote(NOTE_G4, 100);
+  playNote(NOTE_A4, 100);
+  playNote(NOTE_G4, 150);
+  playNote(NOTE_REST, 50);
+  playNote(NOTE_C5, 150);
+  playNote(NOTE_B4, 300);
+}
+
 void saveFavoriteColor() {
   prefs.begin("robot", false);
   prefs.putInt("favColor", selectedColorIndex);
@@ -273,6 +363,7 @@ const char* stateToString(RoboState state) {
     case HAPPY:       return "HAPPY";
     case INTERACTIVE: return "INTERACTIVE";
     case WELCOME:     return "WELCOME";
+    case HARVEST:     return "HARVEST";
     default:          return "UNKNOWN";
   }
 }
@@ -283,12 +374,28 @@ void enterState(RoboState newState) {
   Serial.print(" -> ");
   Serial.println(stateToString(newState));
 
-  // queue servo action — runs in parallel with display update
   switch (newState) {
-    case WELCOME:     pendingServoAction = SERVO_WIGGLE; break;
-    case HAPPY:       pendingServoAction = SERVO_NOD;    break;
+    case WELCOME:
+      pendingServoAction = SERVO_WIGGLE;
+      pendingBuzzerAction = BUZZER_WELCOME;
+      break;
+    case HAPPY:
+      pendingServoAction = SERVO_NOD;
+      pendingBuzzerAction = BUZZER_HAPPY;
+      // reset timer
+      lastHappySongMs = millis();
+      break;
+    case HARVEST:
+      pendingBuzzerAction = BUZZER_HARVEST;
+      break;
     case SLEEP:       pendingServoAction = SERVO_DROOP;  break;
-    case INTERACTIVE: pendingServoAction = SERVO_LOOK_AROUND; break;
+    case INTERACTIVE:
+      pendingServoAction = SERVO_LOOK_AROUND;
+      timerPieInitialized = false;
+      lastPieAngle = -90;
+      // reset timer
+      lastLookAroundMs = millis();
+      break;
     case IDLE:
       if (currState == SLEEP) pendingServoAction = SERVO_WAKE;
       else                    pendingServoAction = SERVO_CENTER;
@@ -327,20 +434,17 @@ void setRainbowStripAnimated(uint16_t offset) {
 }
 
 void prepareForSleep() {
-  // Turn off NeoPixels
+  // turn off NeoPixels
   pixels.clear();
   pixels.show();
-
-  // If you later add servo:
+  
+  // turn off servo
   headServo.detach();
 
   // turn off wifi
   WiFi.mode(WIFI_OFF);
 }
 
-/*
-  TODO: change timer wakeup to sensor...?
-*/
 void enterSleepMode() {
   prepareForSleep();
   esp_sleep_enable_timer_wakeup(500000);
@@ -376,7 +480,7 @@ void servoWiggle() {
     delay(200);
   }
   headServo.write(SERVO_FAST_CCW);
-  delay(400);
+  delay(200);
   headServo.write(SERVO_STOP);
 }
 
@@ -494,6 +598,43 @@ void drawWelcomeFace(int color) {
   Display.gfx_Line(cx + 10, cy + 18, cx + 18, cy + 8,  color);
 }
 
+void drawHarvestFace(int color, int pomodoros) {
+  int cx = SCREEN_W / 2;
+  int cy = SCREEN_H / 2 + 8;
+
+  Display.gfx_Cls();
+
+  // stem
+  Display.gfx_Line(cx,     cy - 26, cx,     cy - 36, color);
+  Display.gfx_Line(cx,     cy - 32, cx - 6, cy - 38, color);
+  Display.gfx_Line(cx,     cy - 32, cx + 6, cy - 38, color);
+
+  // tomato body
+  Display.gfx_CircleFilled(cx,      cy,      20, color);
+  Display.gfx_CircleFilled(cx - 12, cy,      16, color);
+  Display.gfx_CircleFilled(cx + 12, cy,      16, color);
+  Display.gfx_CircleFilled(cx - 6,  cy - 6,  14, color);
+  Display.gfx_CircleFilled(cx + 6,  cy - 6,  14, color);
+  Display.gfx_CircleFilled(cx,      cy + 8,  14, color);
+  Display.gfx_CircleFilled(cx - 8,  cy + 6,  10, color);
+  Display.gfx_CircleFilled(cx + 8,  cy + 6,  10, color);
+
+  // number of tomatoes on this task
+  int textColor = (selectedColorIndex == 3 || selectedColorIndex == 5) ? WHITE : BLACK;
+  Display.txt_FGcolour(textColor);
+  Display.txt_BGcolour(color);
+  Display.txt_FontID(2);
+  Display.txt_Width(2);
+  Display.txt_Height(2);
+
+  if (pomodoros < 10) {
+    Display.gfx_MoveTo(cx - 8, cy - 10);
+  } else {
+    Display.gfx_MoveTo(cx - 16, cy - 10);
+  }
+  Display.print(pomodoros);
+}
+
 void updateFaceColor() {
   currentFaceColor = faceColors[selectedColorIndex];
 }
@@ -512,9 +653,9 @@ void drawCurrentFace() {
     case SLEEP:
       drawSleepFace(currentFaceColor);
       break;
-    // case INTERACTIVE:
-    //   drawHappyFace(currentFaceColor);  // replace later with drawInteractiveFace(...)
-      // break;
+    case HARVEST:
+      drawHarvestFace(currentFaceColor, harvestPomodoros);
+      break;
     default:
       break;
   }
@@ -639,6 +780,7 @@ String makePage() {
     <!DOCTYPE html>
     <html>
     <head>
+      <meta charset="UTF-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <title>Robot Helper</title>
       <style>
@@ -690,11 +832,13 @@ String makePage() {
   )rawliteral";
   
   page += R"rawliteral(
-      <p id="status">Loading...</p>
-
       <h3>Timer</h3>
-      <input type="number" id="seconds" min="1" placeholder="Seconds (e.g. 1500 = 25min)">
-      <div style="display:flex;gap:8px;">
+      <p id="status">Loading...</p>
+      <input type="number" id="seconds" min="1" placeholder="Seconds">
+      <select id="task-select" style="width:100%;font-size:15px;padding:8px;margin:6px 0;border:1.5px solid var(--accent);border-radius:6px;background:#fff;">
+        <option value="-1">No task (plain timer)</option>
+      
+      </select>
         <button onclick="startTimer()" style="flex:1;">Start</button>
         <button onclick="cancelTimer()" style="flex:1;">Cancel</button>
       </div>
@@ -718,6 +862,20 @@ String makePage() {
           const count = document.getElementById('task-count');
           const done = tasks.filter(t => t.done).length;
           count.textContent = done + '/' + tasks.length + ' done';
+
+          // update task dropdown
+          const select = document.getElementById('task-select');
+          const currentVal = select.value;  // preserve selection
+          select.innerHTML = '<option value="-1">No task (plain timer)</option>';
+          tasks.forEach((t, i) => {
+            if (!t.done) {  // only show incomplete tasks
+              const opt = document.createElement('option');
+              opt.value = i;
+              opt.textContent = t.text;
+              select.appendChild(opt);
+            }
+          });
+          select.value = currentVal;  // restore selection if still valid
 
           if (tasks.length === 0) {
             list.innerHTML = '<p style="font-size:14px;color:#999;padding:8px 0;">No tasks yet</p>';
@@ -756,25 +914,43 @@ String makePage() {
         async function startTimer() {
           const sec = parseInt(document.getElementById('seconds').value);
           if (!sec || sec <= 0) return;
-          await fetch('/set?seconds=' + sec);
+
+          // check if user selected a specific task, else -1
+          const taskSelect = document.getElementById('task-select');
+          const taskIndex = taskSelect ? parseInt(taskSelect.value) : -1;
+
+          await fetch('/set?seconds=' + sec + '&taskIndex=' + taskIndex);
         }
 
         async function cancelTimer() {
           await fetch('/cancel');
         }
 
+        let wasTimerActive = false;
+        let lastState = '';
+
         async function updateStatus() {
           try {
             const r = await fetch('/status');
             const d = await r.json();
             const el = document.getElementById('status');
+
             if (d.timerActive) {
               el.textContent = 'Timer running — ' + d.remainingSec + 's remaining';
               el.style.color = 'var(--accent)';
+              wasTimerActive = true;
             } else {
               el.textContent = 'No active timer';
               el.style.color = '#666';
             }
+
+            if (wasTimerActive && (d.state === 'HARVEST' || (!d.timerActive && lastState === 'INTERACTIVE'))) {
+              wasTimerActive = false;
+              renderTasks();
+            }
+
+            lastState = d.state;
+
           } catch {
             document.getElementById('status').textContent = 'Robot offline';
           }
@@ -810,7 +986,7 @@ String makePage() {
 // Web handlers
 // ------------------------
 void handleRoot() {
-  server.send(200, "text/html", makePage());
+  server.send(200, "text/html; charset=utf-8", makePage());
 }
 
 // ------------------------
@@ -853,16 +1029,23 @@ void handleSetTimer() {
     return;
   }
 
+  // store which task this timer is for
+  if (server.hasArg("taskIndex")) {
+    activeTaskIndex = server.arg("taskIndex").toInt();
+  } else {
+    activeTaskIndex = -1;
+  }
+
   xSemaphoreTake(stateMutex, portMAX_DELAY);
   timerState.timerDurationMs = (unsigned long)seconds * 1000UL;
   timerState.timerStartMs = millis();
   timerState.timerActive = true;
   timerState.timerJustFinished = false;
-  timerState.requestedState = INTERACTIVE;
   xSemaphoreGive(stateMutex);
 
   timerPieInitialized = false;
   lastPieAngle = -90;
+  enterState(INTERACTIVE);
 
   server.sendHeader("Location", "/");
   server.send(303);
@@ -903,10 +1086,11 @@ void handleStatus() {
   String json = "{";
   json += "\"timerActive\":";
   json += (active ? "true" : "false");
-  json += ",";
-  json += "\"remainingSec\":";
+  json += ",\"remainingSec\":";
   json += String(remainingSec);
-  json += "}";
+  json += ",\"state\":\"";
+  json += stateToString(currState);
+  json += "\"}";
 
   server.send(200, "application/json", json);
 }
@@ -983,22 +1167,12 @@ void handleDeleteTask() {
 //------------------------
 // state control logic
 //------------------------
-/*
-  TODOS:
-  - add screen display per stage
-  - buzzer/speaker
-  - servo motor moves
-  - watchdog procs when no one around
-*/
 void updateStateMachine(bool personPresent) {
   unsigned long now = millis();
 
   switch (currState) {
     case WELCOME: {
-      setRainbowStripAnimated(rainbowOffset);
-      rainbowOffset += 512;
-
-      if (now - stateEntryTime > 4000) {
+      if (now - stateEntryTime > IDLE_THRESHOLD) {
         enterState(IDLE);
       }
       break;
@@ -1008,31 +1182,23 @@ void updateStateMachine(bool personPresent) {
         enterState(HAPPY);
       } else if (now - lastSeenTime > NO_PERSON_TIMEOUT_MS) {
         enterState(SLEEP);
-      } else {
-        // drawIdleFace(currentFaceColor);
-        // fillPixels(3);  // blue
       }
       break;
 
     case HAPPY:
       if (!personPresent && (now - stateEntryTime > IDLE_THRESHOLD)) {
         enterState(IDLE);
-      } else {
-        // drawHappyFace(currentFaceColor);
-        // setRainbowStripAnimated(rainbowOffset);
-        // rainbowOffset += 256;
-      }
+      } 
       break;
 
     case INTERACTIVE: {
-      fillPixels(5);  // purple
       bool timerStillActive = false;
 
       xSemaphoreTake(stateMutex, portMAX_DELAY);
       timerStillActive = timerState.timerActive;
       xSemaphoreGive(stateMutex);
 
-      if (!timerStillActive && (now - stateEntryTime > IDLE_THRESHOLD)) {
+      if (!timerStillActive) {
         lastTimerDisplaySec = -1;
         timerPieInitialized = false;
         lastPieAngle = -90;
@@ -1040,7 +1206,13 @@ void updateStateMachine(bool personPresent) {
       }
       break;
     }
-
+    case HARVEST: {
+      unsigned long now2 = millis();
+      if (now2 - harvestEntryTime > HARVEST_DISPLAY_MS) {
+        enterState(IDLE);
+      }
+      break;
+    }
     case SLEEP:
       fillPixels(0);
       enterSleepMode();
@@ -1132,11 +1304,16 @@ void displayTask(void *pvParameters) {
       lastDisplayedSec = -1;
       currState = requestedStateLocal;
 
+      // clear pixels on any state change to ensure correctness
+      pixels.clear();
+      pixels.show();
+
       switch (requestedStateLocal) {
         case WELCOME:
         case HAPPY:
         case IDLE:
         case SLEEP:
+        case HARVEST:
           drawCurrentFace();
           break;
         case INTERACTIVE:
@@ -1144,12 +1321,32 @@ void displayTask(void *pvParameters) {
       }
     }
 
-    // rainbow runs here at 50ms intervals — smooth and consistent brightness
+    unsigned long nowMs = millis();
+
+    // loop look around servo move
+    if (currState == INTERACTIVE && timerActiveLocal) {
+      unsigned long elapsed = millis() - timerStartLocal;
+      unsigned long remainingMs = (elapsed >= timerDurationLocal) ? 0 : (timerDurationLocal - elapsed);
+      drawTimerPie(remainingMs, timerDurationLocal, currentFaceColorLocal);
+
+      if (pendingServoAction == SERVO_NONE && nowMs - lastLookAroundMs > LOOK_AROUND_INTERVAL_MS) {
+        lastLookAroundMs = nowMs;
+        pendingServoAction = SERVO_LOOK_AROUND;
+      }
+    }
+
+    // loop tone in HAPPY
+    if (currState == HAPPY) {
+      if (pendingBuzzerAction == BUZZER_NONE && nowMs - lastHappySongMs > HAPPY_SONG_INTERVAL_MS) {
+        lastHappySongMs = nowMs;
+        pendingBuzzerAction = BUZZER_HAPPY;
+      }
+    }
+
     if (currState == HAPPY || currState == WELCOME) {
       for (int i = 0; i < numPixels; i++) {
         uint16_t hue = localRainbowOffset + (i * 65536L / numPixels);
-        // use raw color math, bypass setBrightness interference
-        uint32_t color = pixels.ColorHSV(hue, 255, 100);  // value=100 keeps it dim and even
+        uint32_t color = pixels.ColorHSV(hue, 255, 100);
         pixels.setPixelColor(i, color);
       }
       pixels.show();
@@ -1157,27 +1354,47 @@ void displayTask(void *pvParameters) {
     }
 
     if (currState == IDLE) {
-      fillPixels(3);  // move idle blue fill here too so it doesn't conflict
+      fillPixels(selectedColorIndex);
+    } else if (currState == INTERACTIVE) {
+      fillPixels(5);
+    } else if (currState == SLEEP) {
+      pixels.clear();
+      pixels.show();
     }
 
     if (currState == INTERACTIVE && timerActiveLocal) {
       unsigned long elapsed = millis() - timerStartLocal;
-      unsigned long remainingMs =
-        (elapsed >= timerDurationLocal) ? 0 : (timerDurationLocal - elapsed);
-      int remainingSec = (remainingMs + 999) / 1000;
+      unsigned long remainingMs = (elapsed >= timerDurationLocal) ? 0 : (timerDurationLocal - elapsed);
 
-      if (remainingSec != lastDisplayedSec) {
-        drawTimerPie(remainingMs, timerDurationLocal, currentFaceColorLocal);
-        lastDisplayedSec = remainingSec;
-      }
+      drawTimerPie(remainingMs, timerDurationLocal, currentFaceColorLocal);
     }
 
     if (timerFinishedLocal) {
-      buzzAlarm();
       pendingServoAction = SERVO_SHAKE;
-      xSemaphoreTake(stateMutex, portMAX_DELAY);
-      timerState.timerJustFinished = false;
-      xSemaphoreGive(stateMutex);
+
+      if (activeTaskIndex >= 0 && activeTaskIndex < taskCount) {
+        tasks[activeTaskIndex].pomodoros++;
+        saveTasksToPrefs();
+
+        // show harvest screen with total pomodoro count
+        harvestPomodoros = tasks[activeTaskIndex].pomodoros;
+        harvestEntryTime = millis();
+
+        xSemaphoreTake(stateMutex, portMAX_DELAY);
+        timerState.timerJustFinished = false;
+        timerState.requestedState = HARVEST;
+        xSemaphoreGive(stateMutex);
+
+        currState = HARVEST;
+        drawCurrentFace();
+
+      } else {
+        // no task selected
+        pendingBuzzerAction = BUZZER_ALARM;
+        xSemaphoreTake(stateMutex, portMAX_DELAY);
+        timerState.timerJustFinished = false;
+        xSemaphoreGive(stateMutex);
+      }
     }
 
     vTaskDelay(pdMS_TO_TICKS(50));
@@ -1188,7 +1405,7 @@ void servoTask(void *pvParameters) {
   for (;;) {
     if (pendingServoAction != SERVO_NONE) {
       ServoAction action = pendingServoAction;
-      pendingServoAction = SERVO_NONE;  // clear immediately
+      pendingServoAction = SERVO_NONE;
 
       switch (action) {
         case SERVO_NOD:         servoNod();        break;
@@ -1198,6 +1415,24 @@ void servoTask(void *pvParameters) {
         case SERVO_CENTER:      servoCenter();     break;
         case SERVO_SHAKE:       servoShake();      break;
         case SERVO_LOOK_AROUND: servoLookAround(); break;
+        default: break;
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+}
+
+void buzzerTask(void *pvParameters) {
+  for (;;) {
+    if (pendingBuzzerAction != BUZZER_NONE) {
+      BuzzerAction action = pendingBuzzerAction;
+      pendingBuzzerAction = BUZZER_NONE;
+
+      switch (action) {
+        case BUZZER_HAPPY:   playHappySong();   break;
+        case BUZZER_WELCOME: playWelcomeSong(); break;
+        case BUZZER_HARVEST: playHarvestSong(); break;
+        case BUZZER_ALARM:   buzzAlarm();       break;
         default: break;
       }
     }
@@ -1295,16 +1530,17 @@ void setup() {
         Serial.println(addr, HEX);
     }
 }
-  // tof Sensor setup
+  // I2C: tof Sensor setup
   if (!vl53.begin(0x29, &Wire)) {
     Serial.println("VL53L0X not found");
     while(1);
   }
   Serial.println("VL53L0X found");
 
+  // "start" state machine with welcome state
   enterState(WELCOME);
-  drawCurrentFace();
 
+  // attatch tasks to cores
   xTaskCreatePinnedToCore(
     wifiTask,
     "wifiTask",
@@ -1312,6 +1548,16 @@ void setup() {
     NULL,
     1,
     &wifiTaskHandle,
+    0
+  );
+
+  xTaskCreatePinnedToCore(
+    buzzerTask,
+    "buzzerTask",
+    4096,
+    NULL,
+    1,
+    &buzzerTaskHandle,
     0
   );
 
