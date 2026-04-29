@@ -158,6 +158,6 @@ For some visual upgrades, I would add in a microSD card for the uLCD screen so i
 - demo folder - image files for demo
 ---
 
-## Authors
+## Author
 - Jocelyn Shao Her Ho
 - GTID: 903793448
