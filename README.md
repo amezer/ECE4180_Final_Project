@@ -77,22 +77,30 @@ For some visual upgrades, I would add in a microSD card for the uLCD screen so i
 ## How to Run the Project
 ### Hardware Needed
 - UM Tiny S3
-- uLCD
+- uLCD (uLCD-144-G2)
 - NeoPixel stick
-- Time of Flight sensor
+- Time of Flight sensor (VL53L0X)
 - Buzzer
 - Push Buttons
 - Servo
 - Powerbank with USB-C
 
 ### Software / Libraries
-- `Preferences.h`
-- `Adafruit_NeoPixel`
-- `Wire.h`
-- `Goldelox_Serial_4DLib`
-- `Goldelox_Const4D`
-- `WiFi.h`
-- `WebServer.h`
+- `Preferences.h` (https://docs.espressif.com/projects/arduino-esp32/en/latest/tutorials/preferences.html)
+- `Adafruit_NeoPixel.h` (https://adafruit.github.io/Adafruit_NeoPixel/html/index.html)
+- `esp_sleep.h` ( https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/sleep_modes.html
+)
+- `Wire.h` (https://www.arduino.cc/en/Reference/wire)
+- `Adafruit_VL53L0X.h` ( https://adafruit.github.io/Adafruit_VL53L0X/html/index.html
+)
+- `Goldelox_Serial_4DLib.h` ( https://github.com/4dsystems/Goldelox-Serial-Arduino-Library
+)
+- `Goldelox_Const4D.h` ( https://github.com/4dsystems/Goldelox-Serial-Arduino-Library
+)
+- `WiFi.h` ( https://docs.espressif.com/projects/arduino-esp32/en/latest/api/wifi.html)
+- `WebServer.h` ( https://github.com/espressif/arduino-esp32/blob/master/libraries/WebServer/src/WebServer.h)
+- `ESP32Servo.h` (https://docs.arduino.cc/libraries/esp32servo/)
+- `math.h` (https://cppreference.com/c/header)
 
 ### Setup
 1. Wire all peripherals to the UM Tiny S3 according to the circuit diagram.
@@ -105,13 +113,49 @@ For some visual upgrades, I would add in a microSD card for the uLCD screen so i
 ---
 
 ## Demo / Media
+### Circuit Diagram
+![Circuit Diagram](circuit_diagram/circuit_diagram.png)
+
+### State Machine Flowchart
+![State Machine Flowchart](state_machine.png)
+
+### Pomo Displays At Different States
+#### Happy state
+![HAPPY](demo/happy.png)
+- This state is triggered when user presence is detected.
+
+#### Harvest state
+![HARVEST](demo/harvest.jpg)
+- This state is only triggered after a timer attatched to a task is elapsed. The screen will display how many Pomodoros (timers completed for this task, indicated by the tomato symbol on the website) this tasks has.
+
+#### Idle state
+![IDLE](demo/idle.jpg)
+- This is the default fall back state.
+- The color of the NeoPixel is consistent with the favorite color set by the user through the push buttons.
+
+#### Sleep state
+![SLEEP](demo/sleep.jpg)
+- In sleep mode, WiFi, NeoPixel, and servo are disabled.
+
+#### Interactive state
+![INTERACTIVE](demo/timer.jpg)
+- This state is triggered whenever the timer on the webpage is set and exited when timer elapsed.
+- When the timer is active, the screen will display the progress of the current timer.
+
+#### Example Webpage
+![Webpage](demo/webpage.png)
+- Settings is a collapsable, and users can input their desired user name. This username is set in non volatile memory.
+- Webpage color theme is based on the chosen favorite color through cycling the push buttons.
 
 ---
 
 ## Repository Contents
 - `final_proj.ino` – main Arduino code
 - `README.md` – project report
-
+- circuit_diagram folder - KiCad files for circuit diagram, including the png file
+- `state_machine.drawio` - original file for flowchart
+- `state_machine.png` - png file for flowchart
+- demo folder - image files for demo
 ---
 
 ## Authors

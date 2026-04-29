@@ -6,7 +6,6 @@
 #include <esp_sleep.h>
 #include <Wire.h>
 #include "Adafruit_VL53L0X.h"
-#include "Adafruit_MPR121.h"
 #include "Goldelox_Serial_4DLib.h"
 #include "Goldelox_Const4D.h"
 #include <WiFi.h>
@@ -1529,7 +1528,7 @@ void setup() {
         Serial.print("Found: 0x");
         Serial.println(addr, HEX);
     }
-}
+  }
   // I2C: tof Sensor setup
   if (!vl53.begin(0x29, &Wire)) {
     Serial.println("VL53L0X not found");
