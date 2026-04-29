@@ -256,6 +256,10 @@ void playNote(int freq, int durationMs) {
   delay(durationMs * 1.1);
 }
 
+/*
+  Tones played when in state HAPPY
+  This tone is looped
+*/
 void playHappySong() {
   playNote(NOTE_C4, 150);
   playNote(NOTE_E4, 150);
@@ -268,6 +272,9 @@ void playHappySong() {
   playNote(NOTE_E4, 150);
 }
 
+/*
+  Tones played when in state WELCOME
+*/
 void playWelcomeSong() {
   playNote(NOTE_C4, 100);
   playNote(NOTE_E4, 100);
@@ -278,6 +285,9 @@ void playWelcomeSong() {
   playNote(NOTE_E5, 300);
 }
 
+/*
+  Tones played when in state HAPPY
+*/
 void playHarvestSong() {
   playNote(NOTE_G4, 100);
   playNote(NOTE_G4, 100);
@@ -288,12 +298,18 @@ void playHarvestSong() {
   playNote(NOTE_B4, 300);
 }
 
+/*
+  saves the selected color in non volatile memory
+*/
 void saveFavoriteColor() {
   prefs.begin("robot", false);
   prefs.putInt("favColor", selectedColorIndex);
   prefs.end();
 }
 
+/*
+  loads the selected color from non volatile memory
+*/
 void loadFavoriteColor() {
   prefs.begin("robot", true);               // read-only
   selectedColorIndex = prefs.getInt("favColor", 0);  // default = 0
@@ -307,12 +323,18 @@ void loadFavoriteColor() {
   currentFaceColor = faceColors[selectedColorIndex];
 }
 
+/*
+  saves the username in non volatile memory
+*/
 void saveUserName() {
   prefs.begin("robot", false);
   prefs.putString("userName", robotUserName);
   prefs.end();
 }
 
+/*
+  loads the username from non volatile memory
+*/
 void loadUserName() {
   prefs.begin("robot", true);
   String name = prefs.getString("userName", "User");
@@ -321,6 +343,9 @@ void loadUserName() {
   robotUserName[31] = '\0';
 }
 
+/*
+  saves tasks from website to non volatile memory
+*/
 void saveTasksToPrefs() {
   prefs.begin("tasks", false);
   prefs.putInt("count", taskCount);
@@ -336,6 +361,9 @@ void saveTasksToPrefs() {
   prefs.end();
 }
 
+/*
+  loads the tasks from non volatile memory
+*/
 void loadTasksFromPrefs() {
   prefs.begin("tasks", true);
   taskCount = prefs.getInt("count", 0);
@@ -355,6 +383,10 @@ void loadTasksFromPrefs() {
   prefs.end();
 }
 
+/*
+  converts RoboState to string
+  helper funtion for debugging
+*/
 const char* stateToString(RoboState state) {
   switch (state) {
     case IDLE:        return "IDLE";
@@ -367,6 +399,11 @@ const char* stateToString(RoboState state) {
   }
 }
 
+/*
+  controls behavior on entering state
+  queues up buzzer or servo actions 
+  and resets necessary variables for looping
+*/
 void enterState(RoboState newState) {
   Serial.print("State change: ");
   Serial.print(stateToString(currState));
@@ -411,11 +448,17 @@ void enterState(RoboState newState) {
   xSemaphoreGive(stateMutex);
 }
 
+/*
+  helper function for converting color index to pixel colors
+*/
 uint32_t getColorByIndex(int idx) {
   if (idx < 0 || idx >= NUM_COLORS) idx = 0;
   return pixels.Color(colorRGB[idx][0], colorRGB[idx][1], colorRGB[idx][2]);
 }
 
+/*
+  fills all NeoPixels with the selected color
+*/
 void fillPixels(int idx) {
   uint32_t c = getColorByIndex(idx);
   for (int i = 0; i < numPixels; i++) {
@@ -424,6 +467,10 @@ void fillPixels(int idx) {
   pixels.show();
 }
 
+/*
+  sets individual NeoPixel with respective color to make rainbow
+  takes in offset, updated in loop for animation
+*/
 void setRainbowStripAnimated(uint16_t offset) {
   for (int i = 0; i < numPixels; i++) {
     uint16_t hue = offset + (i * 65536L / numPixels);
@@ -432,6 +479,9 @@ void setRainbowStripAnimated(uint16_t offset) {
   pixels.show();
 }
 
+/*
+  turns off WiFi, servo, and NeoPixel
+*/
 void prepareForSleep() {
   // turn off NeoPixels
   pixels.clear();
@@ -444,16 +494,26 @@ void prepareForSleep() {
   WiFi.mode(WIFI_OFF);
 }
 
+/*
+  enters esp light sleep mode
+*/
 void enterSleepMode() {
   prepareForSleep();
   esp_sleep_enable_timer_wakeup(500000);
   esp_light_sleep_start();
 }
 
+/*
+  sets servo to stop
+*/
 void servoCenter() {
   headServo.write(SERVO_STOP);
 }
 
+/*
+  controls servo to nod
+  triggered in HAPPY state
+*/
 void servoNod() {
   // spin one way briefly then back
   headServo.write(SERVO_SLOW_CW);
@@ -469,6 +529,10 @@ void servoNod() {
   headServo.write(SERVO_STOP);
 }
 
+/*
+  controls servo to wiggle
+  triggered in WELCOME state
+*/
 void servoWiggle() {
   for (int i = 0; i < 3; i++) {
     headServo.write(SERVO_FAST_CW);
@@ -483,6 +547,10 @@ void servoWiggle() {
   headServo.write(SERVO_STOP);
 }
 
+/*
+  controls servo to look around
+  triggered in INTERACTIVE state
+*/
 void servoLookAround() {
   headServo.write(SERVO_SLOW_CW);
   delay(600);
@@ -493,6 +561,10 @@ void servoLookAround() {
   headServo.write(SERVO_STOP);
 }
 
+/*
+  controls servo to shake
+  triggered when timer elapsed
+*/
 void servoShake() {
   for (int i = 0; i < 5; i++) {
     headServo.write(SERVO_FAST_CW);
@@ -503,7 +575,9 @@ void servoShake() {
   headServo.write(SERVO_STOP);
 }
 
-// Time of Flight sensor controlls
+/*
+  returns data read from Time of Flight sensor in mm
+*/
 double readDistanceMm() {
   VL53L0X_RangingMeasurementData_t measure;
   vl53.rangingTest(&measure, false);
@@ -512,6 +586,9 @@ double readDistanceMm() {
   return measure.RangeMilliMeter;
 }
 
+/*
+  returns true if distance read is less than PRESENCE_THRESHOLD_MM
+*/
 bool isPersonNearby() {
   double distanceMm = readDistanceMm();
   Serial.println(distanceMm);
@@ -520,7 +597,9 @@ bool isPersonNearby() {
   return distanceMm < PRESENCE_THRESHOLD_MM;
 }
 
-// ulcd controlls
+/*
+  resets uLCD
+*/
 void resetULCD() {
   pinMode(LCD_RST, OUTPUT);
   digitalWrite(LCD_RST, LOW);
@@ -528,7 +607,9 @@ void resetULCD() {
   digitalWrite(LCD_RST, HIGH);
   delay(3000);
 }
-
+/*
+  draws respective faces with the color passed in
+*/
 void drawHappyFace(int color) {
   int cx = SCREEN_W / 2;
   int cy = SCREEN_H / 2;
@@ -634,10 +715,16 @@ void drawHarvestFace(int color, int pomodoros) {
   Display.print(pomodoros);
 }
 
+/*
+  sets current face color to selected color index
+*/
 void updateFaceColor() {
   currentFaceColor = faceColors[selectedColorIndex];
 }
 
+/*
+  displays different faces based on current state
+*/
 void drawCurrentFace() {
   switch (currState) {
     case WELCOME:
@@ -660,6 +747,9 @@ void drawCurrentFace() {
   }
 }
 
+/*
+  updates selected color index based on buttons pressed
+*/
 void updateColorSelection() {
   if (forwardPressedFlag) {
     forwardPressedFlag = false;
@@ -701,6 +791,9 @@ void updateColorSelection() {
   }
 }
 
+/*
+  draws a circle to indicate the begining stage of timer
+*/
 void startTimerPie(int color) {
   int cx = SCREEN_W / 2;
   int cy = SCREEN_H / 2;
@@ -713,6 +806,9 @@ void startTimerPie(int color) {
   lastPieAngle = -90;
 }
 
+/*
+  draws the timer pie based on the remaining ms
+*/
 void drawTimerPie(unsigned long remainingMs, unsigned long totalMs, int color) {
   int cx = SCREEN_W / 2;
   int cy = SCREEN_H / 2;
@@ -742,6 +838,9 @@ void drawTimerPie(unsigned long remainingMs, unsigned long totalMs, int color) {
   lastPieAngle = endAngle;
 }
 
+/*
+  makes the buzzer beep
+*/
 void buzzAlarm() {
   // Simple beep pattern
   for (int i = 0; i < 5; i++) {
@@ -751,6 +850,9 @@ void buzzAlarm() {
   noTone(buzzerPin);
 }
 
+/*
+  converts selected color index to CSS colors
+*/
 const char* indexToCSSColor(int idx) {
   switch (idx) {
     case 0: return "#C7C4BD"; // WHITE
